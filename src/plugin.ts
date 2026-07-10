@@ -36,7 +36,10 @@ const insomniaImportPlugin = (context: PluginContext) => {
           const isCandidateFile = title.endsWith('.json') || title.endsWith('.yaml') || title.endsWith('.yml');
           if (!isCandidateFile) return false;
 
-          const c = tab.content ?? '';
+          // Insomnia's format markers sit in the top-level export metadata, so a
+          // bounded prefix is enough — keeps this independent of file size instead
+          // of rescanning the full buffer on every render.
+          const c = (tab.content ?? '').slice(0, 65536);
           const isV4 = c.includes('__export_format') || c.includes('"_type":"export"') || c.includes('"_type": "export"');
           const isV5 = c.includes('collection.insomnia.rest/');
           return isV4 || isV5;

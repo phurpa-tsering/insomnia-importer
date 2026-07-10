@@ -7,7 +7,8 @@
         "Support for importing Insomnia v5 collection exports (.yaml/.yml/.json), in addition to existing v4 (.json) support"
       ],
       "Fixed": [
-        "Path parameters (extracted from :param URL segments) were never generated during import — the converter was calling a helper method name that doesn't exist (createPathTableNode) instead of the real one (createPathParamsTableNode)"
+        "Path parameters (extracted from :param URL segments) were never generated during import — the converter was calling a helper method name that doesn't exist (createPathTableNode) instead of the real one (createPathParamsTableNode)",
+        "Insomnia file-format detection now scans only the first 64KB of a tab's content instead of the full buffer, so it no longer rescans the entire file on every render for large collections"
       ]
     }
   },
