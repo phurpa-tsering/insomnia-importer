@@ -10,7 +10,22 @@ export interface InsomniaExport {
   resources: InsomniaResource[];
 }
 
-export type InsomniaResource = InsomniaWorkspace | InsomniaRequestGroup | InsomniaRequest;
+export type InsomniaResource = InsomniaWorkspace | InsomniaRequestGroup | InsomniaRequest | InsomniaEnvironment;
+
+/**
+ * An Insomnia v4 environment resource. The base environment's `parentId`
+ * points at the workspace; a sub-environment's `parentId` points at the
+ * base environment's `_id` instead — both are flat siblings in `resources[]`,
+ * distinguished only by which `_id` their `parentId` chains to.
+ */
+export interface InsomniaEnvironment {
+  _id: string;
+  _type: 'environment';
+  parentId: string;
+  name: string;
+  data?: Record<string, unknown>;
+  isPrivate?: boolean;
+}
 
 export interface InsomniaWorkspace {
   _id: string;
@@ -101,6 +116,10 @@ export function isInsomniaRequest(r: InsomniaResource): r is InsomniaRequest {
   return r._type === 'request';
 }
 
+export function isInsomniaEnvironment(r: InsomniaResource): r is InsomniaEnvironment {
+  return r._type === 'environment';
+}
+
 /**
  * Insomnia Collection Types (Export Format v5 — newer Insomnia versions)
  *
@@ -114,6 +133,23 @@ export interface InsomniaV5Export {
   name: string;
   meta?: { id?: string; created?: number; modified?: number };
   collection?: InsomniaV5Item[];
+  environments?: InsomniaV5Environment;
+}
+
+/**
+ * v5's environment shape — verified against a real export (TrueLayer's
+ * public Insomnia collection): a single top-level `environments` object is
+ * the "base" environment, holding zero or more named `subEnvironments`.
+ * Unlike v4, there's no explicit workspace/base parentId chain to walk —
+ * `data` (present only when that environment actually has variables) is a
+ * flat map whose values aren't guaranteed to be strings (booleans show up
+ * in real exports, e.g. `REQUIRE_JWS: true`).
+ */
+export interface InsomniaV5Environment {
+  name: string;
+  meta?: { id?: string; isPrivate?: boolean };
+  data?: Record<string, unknown>;
+  subEnvironments?: InsomniaV5Environment[];
 }
 
 export type InsomniaV5Item = InsomniaV5Folder | InsomniaV5RequestItem;

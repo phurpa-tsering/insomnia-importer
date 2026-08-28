@@ -6,11 +6,13 @@ import type {
   InsomniaResource,
   InsomniaV5Export,
   InsomniaV5Item,
+  InsomniaV5Environment,
 } from './types';
 import {
   isInsomniaWorkspace,
   isInsomniaRequestGroup,
   isInsomniaRequest,
+  isInsomniaEnvironment,
   isInsomniaV5Export,
   isInsomniaV5Folder,
 } from './types';
@@ -345,7 +347,7 @@ function normalizeV5ToResources(data: InsomniaV5Export): InsomniaResource[] {
 // Insomnia v4 exports are JSON with `_type: "export"`. Newer Insomnia versions
 // (v5+) export YAML (or JSON) with a `type: collection.insomnia.rest/5.x` marker
 // and a nested `collection` tree instead of a flat `resources` array.
-function parseInsomniaCollection(raw: string): InsomniaResource[] {
+function parseInsomniaCollection(raw: string): { resources: InsomniaResource[]; v5Environments?: InsomniaV5Environment } {
   let parsed: any;
   try {
     parsed = JSON.parse(raw);
@@ -354,15 +356,81 @@ function parseInsomniaCollection(raw: string): InsomniaResource[] {
   }
 
   if (isInsomniaV5Export(parsed)) {
-    return normalizeV5ToResources(parsed as InsomniaV5Export);
+    const data = parsed as InsomniaV5Export;
+    return { resources: normalizeV5ToResources(data), v5Environments: data.environments };
   }
 
   const data = parsed as InsomniaExport;
   if (data?._type === 'export' && Array.isArray(data.resources)) {
-    return data.resources;
+    return { resources: data.resources };
   }
 
   throw new Error('Unrecognized Insomnia export format (expected v4 JSON or v5 YAML/JSON)');
+}
+
+interface ExtractedEnvironment {
+  name: string;
+  variables: { key: string; value: string }[];
+}
+
+// Coerce non-string values (v5 exports carry real booleans, e.g.
+// REQUIRE_JWS: true) to strings — Voiden's env YAML is a flat string map.
+function stringifyEnvValue(v: unknown): string {
+  return typeof v === 'string' ? v : JSON.stringify(v);
+}
+
+function dataToVariables(data: Record<string, unknown> | undefined): { key: string; value: string }[] {
+  return Object.entries(data ?? {}).map(([key, value]) => ({ key, value: stringifyEnvValue(value) }));
+}
+
+/**
+ * v4: environment resources are flat siblings in `resources[]` — the base
+ * environment's parentId is the workspace's own _id, and each sub-
+ * environment's parentId is the base environment's _id (or another
+ * environment's, in principle, though real exports are rarely deeper than
+ * one level) — walk recursively rather than assume exactly 2 levels.
+ */
+function extractV4Environments(resources: InsomniaResource[], rootId: string): ExtractedEnvironment[] {
+  const envs = resources.filter(isInsomniaEnvironment);
+  const found: ExtractedEnvironment[] = [];
+  const walk = (parentId: string) => {
+    for (const env of envs) {
+      if (env.parentId !== parentId) continue;
+      const variables = dataToVariables(env.data);
+      if (variables.length > 0) found.push({ name: env.name, variables });
+      walk(env._id);
+    }
+  };
+  walk(rootId);
+  return found;
+}
+
+/**
+ * v5: a single top-level `environments` object is the base environment,
+ * holding zero or more named `subEnvironments` — each becomes its own
+ * independent Voiden environment node (there's no API to nest them under a
+ * parent the way Voiden's own env YAML supports `children`, so the
+ * base/sub relationship isn't preserved, only the flat set of names).
+ */
+function extractV5Environments(env: InsomniaV5Environment | undefined): ExtractedEnvironment[] {
+  if (!env) return [];
+  const found: ExtractedEnvironment[] = [];
+  const walk = (node: InsomniaV5Environment) => {
+    const variables = dataToVariables(node.data);
+    if (variables.length > 0) found.push({ name: node.name, variables });
+    for (const sub of node.subEnvironments ?? []) walk(sub);
+  };
+  walk(env);
+  return found;
+}
+
+async function importExtractedEnvironments(envs: ExtractedEnvironment[]): Promise<number> {
+  let imported = 0;
+  for (const env of envs) {
+    await (window as any).electron?.env?.extendEnvs(`${env.name} environment`, env.variables, env.name);
+    imported += env.variables.length;
+  }
+  return imported;
 }
 
 export const importInsomniaCollection = async (
@@ -376,12 +444,14 @@ export const importInsomniaCollection = async (
     throw new Error('No active project found');
   }
 
-  const resources = parseInsomniaCollection(collectionJson);
+  const { resources, v5Environments } = parseInsomniaCollection(collectionJson);
 
   const workspaces = resources.filter(isInsomniaWorkspace);
   if (workspaces.length === 0) {
     throw new Error('No workspace found in Insomnia export');
   }
+
+  let importedVariableCount = 0;
 
   for (const workspace of workspaces) {
     if (signal?.cancelled) break;
@@ -402,7 +472,20 @@ export const importInsomniaCollection = async (
     }
 
     await processNodes(tree, rootPath, onProgress, progressState, onError, signal);
+
+    // v4: environments hang off this workspace in the flat resources[] array.
+    importedVariableCount += await importExtractedEnvironments(extractV4Environments(resources, workspace._id));
   }
 
-  return { success: true, message: 'Collection imported successfully' };
+  // v5: environments live in one dedicated top-level field, not per-workspace.
+  if (v5Environments) {
+    importedVariableCount += await importExtractedEnvironments(extractV5Environments(v5Environments));
+  }
+
+  return {
+    success: true,
+    message: importedVariableCount > 0
+      ? `Collection imported successfully (${importedVariableCount} environment variable(s) imported)`
+      : 'Collection imported successfully',
+  };
 };
