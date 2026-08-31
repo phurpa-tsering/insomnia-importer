@@ -17,6 +17,33 @@ import {
   isInsomniaV5Folder,
 } from './types';
 import { getVoidenApiHelpers } from './useVoidenApiHelpers';
+import { translateInsomniaScript } from './scriptTranslator';
+
+/**
+ * Convert an Insomnia pre-request/after-response script into a Voiden
+ * pre_script/post_script block. Tries translateInsomniaScript() first — if
+ * every line resolves to a recognized safe pattern (variable get/set,
+ * response/request field access, simple `insomnia.expect(...).to.<matcher>`
+ * assertions), the script ships live. Otherwise it's commented out in full
+ * for manual review, since a partial/guessed translation is worse than none.
+ */
+function buildScriptBlock(type: 'pre_script' | 'post_script', script: string | undefined): any | null {
+  if (!script || script.trim() === '') return null;
+
+  const { body: translated, safe } = translateInsomniaScript(script);
+  if (safe) {
+    return { type, attrs: { uid: makeUid(), language: 'javascript', body: translated } };
+  }
+
+  const header = [
+    '// Imported from an Insomnia insomnia.* script.',
+    '// Commented out: Voiden scripts use the voiden.* API, not insomnia.*.',
+    '// Review and adapt this logic, then uncomment — see the scripting skill docs.',
+    '',
+  ];
+  const commented = script.split(/\r?\n/).map((line) => (line.trim() === '' ? '' : `// ${line}`));
+  return { type, attrs: { uid: makeUid(), language: 'javascript', body: [...header, ...commented].join('\n') } };
+}
 
 export function sanitizeName(name: string): string {
   return name
@@ -213,6 +240,13 @@ export const convertInsomniaRequestToVoidenSchema = async (data: InsomniaRequest
       }
     }
 
+    // 6. Scripts — commented out unless every line resolves to a safe,
+    // recognized pattern (see buildScriptBlock/scriptTranslator.ts)
+    const preScriptBlock = buildScriptBlock('pre_script', data.preRequestScript);
+    if (preScriptBlock) blocks.push(preScriptBlock);
+    const postScriptBlock = buildScriptBlock('post_script', data.afterResponseScript);
+    if (postScriptBlock) blocks.push(postScriptBlock);
+
     return helpers.convertBlocksToVoidFile(data.name, blocks);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -334,6 +368,8 @@ function normalizeV5ToResources(data: InsomniaV5Export): InsomniaResource[] {
           parameters: item.parameters,
           body: item.body,
           authentication: item.authentication,
+          preRequestScript: item.scripts?.preRequest,
+          afterResponseScript: item.scripts?.afterResponse,
         });
       }
     }

@@ -111,8 +111,35 @@ Insomnia v4 exports are a flat `resources[]` array (`{_id, _type, parentId, ...}
 | `body.mimeType` = `multipart/form-data` (or `body.params[]` present with no mime) | `multipart-table` | From `body.params[]` (where `!disabled`); a `type: "file"` field's path becomes a `fileLink` attachment if it still exists on disk. |
 | binary mime (`application/octet-stream`, `image/*`, `video/*`, `audio/*`, `application/pdf`/`zip`/`gzip`/`tar`/... ) | `restFile` | Placeholder only — Voiden can't embed binary content; the file needs manual attachment. |
 | `body.mimeType` = `application/x-www-form-urlencoded` or `application/graphql` | *(not supported — omit the body)* | Reconstruct by hand as `url-table` or `gqlquery`/`gqlvariables` if the body is actually needed. |
+| `preRequestScript` (v4) / `scripts.preRequest` (v5) | `pre_script` | **Translate when every line is a recognized safe pattern, otherwise comment out in full** — see "Translating insomnia.* scripts" below. |
+| `afterResponseScript` (v4) / `scripts.afterResponse` (v5) | `post_script` | Same policy. |
 
-Insomnia exports carry no pre-request/response script fields analogous to Postman's `event[]` — there's nothing to translate into `pre_script`/`post_script` here.
+Insomnia **does** carry pre-request/after-response scripts, directly on the request resource — verified against Kong/insomnia's own [`request.ts`](https://github.com/Kong/insomnia/blob/develop/packages/insomnia-data/src/models/request.ts) model and a real fixture from Insomnia's own repo ([`after-response.yml`](https://github.com/Kong/insomnia/blob/develop/packages/insomnia-inso/src/examples/after-response.yml)). The field is named differently per version: v4 has flat `preRequestScript`/`afterResponseScript` strings directly on the resource; v5 nests them under one `scripts: {preRequest, afterResponse}` object instead (different key names — no `Script` suffix). Folders (`request_group` in v4, an item with `children` in v5) can carry the same two fields too, but this importer only reads them off individual requests, not folders — a folder-level script that's meant to apply to every child request underneath it won't be picked up.
+
+### Translating `insomnia.*` scripts into live `voiden.*` code
+
+Insomnia's scripting API is its own `insomnia.*` global (not Postman's `pm.*`, despite similar shape) — see [developer.konghq.com/insomnia/scripts](https://developer.konghq.com/insomnia/scripts/). Voiden scripts use `voiden.*`/`vd.*` (see `voiden-scripting`'s skill) — not source-compatible, so a blanket "just copy the script" isn't safe. A real, useful subset maps directly, and translating those live is worth doing — **as long as it's all-or-nothing per script**: translate the whole thing only if *every* line resolves to a recognized pattern below; if even one line doesn't, leave the *entire* script commented exactly as before.
+
+**Safe to translate:**
+
+| Insomnia | Voiden | Notes |
+|---|---|---|
+| `insomnia.environment`/`collectionVariables`/`variables`.`get`/`set` | `voiden.variables.get`/`set` | Collapses Insomnia's 3 variable scopes into Voiden's one runtime-variable store. |
+| `insomnia.response.json()` / `.text()` | `voiden.response.body` | |
+| `insomnia.response.code` | `voiden.response.status` | |
+| `insomnia.response.responseTime` | `voiden.response.time` | |
+| `insomnia.request.addHeader({key, value})` | `voiden.request.headers.push({key, value})` | |
+| `insomnia.request.method` | `voiden.request.method` | |
+| `console.log(...)` | `voiden.log(...)` | |
+| `insomnia.test(name, function(){ ... })` wrapper | *(dropped — assertions become flat top-level `voiden.assert` calls)* | |
+| `insomnia.expect(x).to.eql(y)` / `.equal(y)` | `voiden.assert(x, "==", y)` / `voiden.assert(x, "===", y)` | |
+| `insomnia.expect(x).to.be.above/below/at.least/at.most(y)` | `voiden.assert(x, ">"/"<"/">="/"<=", y)` | Also `.greaterThan`/`.lessThan`/`.gte`/`.lte` spellings. |
+| `insomnia.expect(x).to.include/contain(y)` | `voiden.assert(x, "contains", y)` | |
+| `insomnia.expect(x).to.be.true/.ok` / `.to.be.false` | `voiden.assert(x, "truthy")` / `voiden.assert(x, "falsy")` | |
+
+**Never translate, always leave commented:** `insomnia.expect(x).to.match(regex)` (voiden.assert's exact handling of a RegExp value for `"matches"` isn't confirmed), `.to.have.property/lengthOf/be.a(...)` (no `voiden.assert` equivalent), `insomnia.request.proxy.update(...)`/`.certificate.update(...)` (no Voiden equivalent — request-level proxy/cert config isn't exposed to scripts), any control flow, or anything else not in the table above. Also never translate a bare `insomnia.response.body` wrapped in `JSON.parse(...)` (a real pattern in Insomnia's own official example fixture) — Voiden's `voiden.response.body` is already parsed if JSON, so re-parsing would throw at runtime; that mismatch needs a human, not an automatic translation that would ship broken.
+
+A `insomnia.*` call nested *inside* an assertion's expression is fine — substitutions apply anywhere in an expression, not just as a whole statement. But the reverse check matters too: if a captured expression still contains an untranslated `insomnia.*` call after substitution, that line — and therefore the whole script — must fall back to commented, not ship with a leftover reference inside otherwise-live code. Also watch for a chained assertion split across lines (`insomnia.expect(x)\n  .to.eql(y)`, seen in Insomnia's own example fixture) — join it back into one logical statement before matching, since a per-line matcher can't see across the line break otherwise.
 
 ### Mapping Insomnia environments to Voiden environment variables
 

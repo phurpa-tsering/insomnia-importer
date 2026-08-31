@@ -57,6 +57,11 @@ export interface InsomniaRequest {
   headers?: InsomniaHeader[];
   parameters?: InsomniaParameter[];
   authentication?: InsomniaAuthentication;
+  // Verified against Kong/insomnia's own request.ts model and a real export
+  // fixture from Insomnia's own repo (packages/insomnia-inso/src/examples/
+  // after-response.yml) — flat fields directly on the request resource.
+  preRequestScript?: string;
+  afterResponseScript?: string;
 }
 
 export interface InsomniaHeader {
@@ -169,6 +174,10 @@ export interface InsomniaV5RequestItem {
   parameters?: InsomniaParameter[];
   body?: InsomniaBody;
   authentication?: InsomniaAuthentication;
+  // v5 nests scripts under one field (camelCase, no "Script" suffix) instead
+  // of v4's flat preRequestScript/afterResponseScript — verified against
+  // Kong/insomnia's own insomnia-v5.ts converter source.
+  scripts?: { preRequest?: string; afterResponse?: string };
 }
 
 export function isInsomniaV5Export(data: any): data is InsomniaV5Export {
