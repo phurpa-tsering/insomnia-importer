@@ -164,7 +164,13 @@ export function translateInsomniaScript(rawScript: string): { body: string; safe
 
     // Anything with no remaining foreign token is already fully substituted
     // plain JS / voiden.* — safe to keep as-is.
-    if (!/\binsomnia\.\w/.test(trimmed)) { out.push(line); continue; }
+    // require(...)/import — Insomnia's sandbox can require npm packages
+    // (uuid, lodash, moment, cheerio, etc. per Kong's own scripts docs);
+    // Voiden's scripting sandbox has no such mechanism (confirmed against
+    // voiden-scripting's own API reference), so a script that "translates"
+    // cleanly but still calls require(...) would ship live and throw at
+    // runtime. Treat it like an unrecognized foreign call.
+    if (!/\binsomnia\.\w|\brequire\(|\bimport\s/.test(trimmed)) { out.push(line); continue; }
 
     // Unrecognized construct — bail out for the whole script.
     return { body: rawScript, safe: false };
