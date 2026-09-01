@@ -381,8 +381,10 @@ function normalizeV5ToResources(data: InsomniaV5Export): InsomniaResource[] {
 }
 
 // Insomnia v4 exports are JSON with `_type: "export"`. Newer Insomnia versions
-// (v5+) export YAML (or JSON) with a `type: collection.insomnia.rest/5.x` marker
-// and a nested `collection` tree instead of a flat `resources` array.
+// (v5+) export YAML (or JSON) with a `type: <variant>.insomnia.rest/5.x` marker
+// (e.g. "collection.insomnia.rest/5.0", or "spec.insomnia.rest/5.0" for one
+// that also links an OpenAPI spec — see isInsomniaV5Export) and a nested
+// `collection` tree instead of a flat `resources` array.
 function parseInsomniaCollection(raw: string): { resources: InsomniaResource[]; v5Environments?: InsomniaV5Environment } {
   let parsed: any;
   try {

@@ -128,17 +128,29 @@ export function isInsomniaEnvironment(r: InsomniaResource): r is InsomniaEnviron
 /**
  * Insomnia Collection Types (Export Format v5 — newer Insomnia versions)
  *
- * Exported as YAML (or JSON) with a `type: collection.insomnia.rest/5.0` marker.
- * Unlike v4, there's no flat `resources` array with `_type`/`parentId` — it's a
- * nested tree under `collection`, where folders are distinguished by having a
- * `children` array and requests by having `url`/`method`.
+ * Exported as YAML (or JSON) with a `type:` marker of the form
+ * `<variant>.insomnia.rest/5.x` — `collection.insomnia.rest/5.0` for a plain
+ * collection, `spec.insomnia.rest/5.0` for a collection that also carries a
+ * linked OpenAPI spec (a real, common shape — confirmed via a real exported
+ * fixture and Kong/insomnia's own v5-format PR), and potentially other
+ * variants. All share the same `collection`/`environments`/`cookieJar`
+ * top-level layout below; a `spec.insomnia.rest/` export additionally has a
+ * `spec.contents` field holding the linked OpenAPI document, which this
+ * importer doesn't need to read — the request/folder tree lives in
+ * `collection` regardless of which variant it is. Unlike v4, there's no flat
+ * `resources` array with `_type`/`parentId` — it's a nested tree under
+ * `collection`, where folders are distinguished by having a `children` array
+ * and requests by having `url`/`method`.
  */
 export interface InsomniaV5Export {
-  type: string; // e.g. "collection.insomnia.rest/5.0"
+  type: string; // e.g. "collection.insomnia.rest/5.0" or "spec.insomnia.rest/5.0"
   name: string;
   meta?: { id?: string; created?: number; modified?: number };
   collection?: InsomniaV5Item[];
   environments?: InsomniaV5Environment;
+  // Present on a "spec.insomnia.rest/" export — the linked OpenAPI document.
+  // Not consumed by this importer; only `collection`/`environments` matter.
+  spec?: { contents?: unknown; meta?: { id?: string } };
 }
 
 /**
@@ -181,7 +193,11 @@ export interface InsomniaV5RequestItem {
 }
 
 export function isInsomniaV5Export(data: any): data is InsomniaV5Export {
-  return !!data && typeof data.type === 'string' && data.type.startsWith('collection.insomnia.rest/');
+  // Match any "<variant>.insomnia.rest/" type marker, not just
+  // "collection.insomnia.rest/" — see the InsomniaV5Export doc comment above
+  // for why a "spec.insomnia.rest/" export is just as real and uses the
+  // exact same collection/environments layout.
+  return !!data && typeof data.type === 'string' && /\.insomnia\.rest\//.test(data.type);
 }
 
 export function isInsomniaV5Folder(item: InsomniaV5Item): item is InsomniaV5Folder {

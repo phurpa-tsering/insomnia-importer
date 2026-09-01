@@ -41,7 +41,15 @@ const insomniaImportPlugin = (context: PluginContext) => {
           // of rescanning the full buffer on every render.
           const c = (tab.content ?? '').slice(0, 65536);
           const isV4 = c.includes('__export_format') || c.includes('"_type":"export"') || c.includes('"_type": "export"');
-          const isV5 = c.includes('collection.insomnia.rest/');
+          // v5's `type:` marker has multiple variants sharing one naming
+          // convention — `collection.insomnia.rest/5.0` for a plain
+          // collection, `spec.insomnia.rest/5.0` for a collection that also
+          // embeds a linked OpenAPI spec (a real, common shape — confirmed
+          // via Kong/insomnia's own v5 format PR), and potentially others
+          // (environment, unit test suite, ...). Matching the shared
+          // `insomnia.rest/` suffix instead of one specific variant catches
+          // all of them, not just the one this used to hardcode.
+          const isV5 = c.includes('insomnia.rest/');
           return isV4 || isV5;
         },
       });

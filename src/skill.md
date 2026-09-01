@@ -6,6 +6,10 @@ This extension also ships a one-click **Import into Voiden** button (for an open
 
 Don't default to one `.void` file per request. Instead: **for a group of sibling requests that operate on the same resource (the common shape: `Create X` / `Get X` / `List X` / `Update X` / `Delete X`, or any Insomnia `request_group`/folder of related leaf requests), generate ONE `.void` file for that group**, with each request becoming its own section via a `request-separator` (base skill's Multi-Request Files feature), not a separate file. Only fall back to one file per request when a request stands alone with no siblings worth grouping.
 
+**This is easy to get right for a v4/v5 "Export Data" file, and easy to silently get wrong for a Git Sync workspace — know which one you're looking at.** A v4 or v5 export (everything documented in this skill below) is a *single* JSON/YAML file whose whole collection tree — every folder, every sibling request — is visible the moment you read it, so spotting a CRUD group is automatic. But Insomnia also has a **Git Sync** feature (confirmed via Kong/insomnia's own sync source, `packages/insomnia/src/sync/git/ne-db-client.ts`, not just its docs) that stores a *synced* workspace as a directory tree instead: a `.insomnia/` folder containing one subfolder per entity type (`Request/`, `RequestGroup/`, `Workspace/`, `Environment/`, ...), each holding one YAML file per entity named by its own id. Critically, this is **flatter and harder to discover than even Bruno's per-file layout**: every request in the *entire workspace* lives together in one shared `Request/` folder regardless of which folder it's actually in — there is no per-resource subfolder to eyeball. Hierarchy (which requests belong to which `request_group`) is expressed only *inside* each file, as a parent-reference field pointing at its owning group's own id — not by directory location, and not by filename (filenames are opaque ids, not request names).
+
+If you're asked to convert a `.insomnia/` Git Sync directory: **you cannot tell which requests are siblings by looking at one file, or by looking at the `Request/` folder's file listing alone.** Read every file in `Request/` *and* every file in `RequestGroup/`, then reconstruct the tree yourself by matching each request's parent-reference field against the `RequestGroup` files' own id — only then can you correctly group by resource. The exact field names for a given Insomnia version aren't independently confirmed against a real exported fixture the way the v4/v5 shapes below are (Insomnia migrated this format at least once, around v12.6, per its own upgrade docs) — inspect one real file from the `Request/` and `RequestGroup/` folders you're given first to see the actual field names in that export, rather than assuming a specific name. Note also that the deterministic **Import into Voiden** button this extension ships does **not** support this Git Sync directory format at all today — only single-file v4/v5 exports — so there's no reference behavior to fall back on here; this is agent-only territory.
+
 ```markdown
 ---
 version: __VOIDEN_APP_VERSION__
@@ -31,13 +35,13 @@ attrs:
 type: request
 attrs:
   uid: "a1b2c3d4-e5f6-4789-ab01-cd23ef456789"
-  content:
-    - type: method
-      attrs: { uid: "...", method: POST, visible: true }
-      content: POST
-    - type: url
-      attrs: { uid: "..." }
-      content: "{{BASE_URL}}/users"
+content:
+  - type: method
+    attrs: { uid: "...", method: POST, visible: true }
+    content: POST
+  - type: url
+    attrs: { uid: "..." }
+    content: "{{BASE_URL}}/users"
 ---
 ```
 
@@ -74,20 +78,7 @@ attrs:
 ---
 ```
 
-```void
----
-type: request
-attrs:
-  uid: "..."
-  content:
-    - type: method
-      attrs: { uid: "...", method: GET, visible: true }
-      content: GET
-    - type: url
-      attrs: { uid: "..." }
-      content: "{{BASE_URL}}/users/{{process.user_id}}"
----
-```
+Add this section's `request` block the same shape as `Create User`'s above (method `GET`, url `{{BASE_URL}}/users/{{process.user_id}}`) — the exact `request`/`method`/`url` structure isn't repeated a second time here on purpose: it's a core block owned by the base skill, not something this plugin skill redefines, so there's exactly one place that shape can drift out of sync instead of two.
 ```
 
 Keep going with the same pattern for `Update User` (PUT/PATCH) and `Delete User` (DELETE) sections. Section `label`s name the operation — don't add a redundant `## Create User` heading (see "Placement" below).
@@ -118,9 +109,59 @@ Insomnia **does** carry pre-request/after-response scripts, directly on the requ
 
 ### Translating `insomnia.*` scripts into live `voiden.*` code
 
-Insomnia's scripting API is its own `insomnia.*` global (not Postman's `pm.*`, despite similar shape) — see [developer.konghq.com/insomnia/scripts](https://developer.konghq.com/insomnia/scripts/). Voiden scripts use `voiden.*`/`vd.*` (see `voiden-scripting`'s skill) — not source-compatible, so a blanket "just copy the script" isn't safe. A real, useful subset maps directly, and translating those live is worth doing — **as long as it's all-or-nothing per script**: translate the whole thing only if *every* line resolves to a recognized pattern below; if even one line doesn't, leave the *entire* script commented exactly as before.
+Insomnia's scripting API is its own `insomnia.*` global (not Postman's `pm.*`, despite similar shape) — see [developer.konghq.com/insomnia/scripts](https://developer.konghq.com/insomnia/scripts/). Voiden scripts use the `voiden.*`/`vd.*` object — not source-compatible, so a blanket "just copy the script" isn't safe. A real, useful subset maps directly, and translating those live is worth doing — **as long as it's all-or-nothing per script**: translate the whole thing only if *every* line resolves to a recognized pattern below; if even one line doesn't, leave the *entire* script commented exactly as before. Every generated `pre_script`/`post_script` block from this importer uses `attrs.language: javascript` — Insomnia's `insomnia.*` scripts are always JS, so there's no Python/Shell target to consider here.
 
-**Safe to translate:**
+#### The full `voiden.*` surface a translated script can use
+
+This is the complete API — not a subset — so you have full context for what a translated line is allowed to become, and what's available if you're hand-writing additional assertions beyond what the original script had. Read `voiden-scripting`'s own skill for Python/Shell equivalents; only the JavaScript form is relevant here.
+
+| Object | Member | Read/Write | Description |
+|---|---|---|---|
+| `voiden.request` | `.url` | rw | Request URL (pre_script only) |
+| | `.method` | rw | HTTP method |
+| | `.headers` | rw | Assign `{key,value}`, an array of them, or a `{Name:val}` map to **replace all** |
+| | `.headers.push({key,value,enabled?})` | append | Add one header without replacing existing ones |
+| | `.body` | rw | Request body — must be a string |
+| | `.queryParams` | rw | Assign to **replace all**; `{key,value,enabled?}[]` |
+| | `.queryParams.push({key,value,enabled?})` | append | Add one query param |
+| | `.pathParams` | rw | Assign to **replace all**; `{key,value,enabled?}[]` |
+| | `.pathParams.push({key,value,enabled?})` | append | Add one path param |
+| `voiden.response` | `.status` | rw (post_script) | HTTP status code, number |
+| | `.statusText` | rw (post_script) | HTTP status text string |
+| | `.body` | rw (post_script) | Already parsed if JSON, otherwise a string |
+| | `.headers` | read-only | `Record<string,string>` |
+| | `.cookies` | read-only | `Record<string,{value:string,...}>` |
+| | `.time` | read-only | Response time, ms |
+| | `.size` | read-only | Response size, bytes |
+| `voiden.env.get(key)` | — | read-only | Active environment value |
+| `voiden.variables.get(key)` | — | read | Runtime variable (synchronous) |
+| `voiden.variables.set(key, value)` | — | write | Persists across requests — use `{{process.key}}` (not `{{key}}`) to read it outside a script |
+| `voiden.log(...args)` | — | — | Logs at `log` level |
+| `voiden.log(level, ...args)` | — | — | `level` one of `log`/`info`/`debug`/`warn`/`error` |
+| `voiden.assert(actual, operator, expected, message?)` | — | — | Records one structured assertion — see the full operator table below |
+| `voiden.cancel()` | — | — | Cancels the pending request — pre_script only |
+
+There is no `voiden.request.cookies`, no outbound-fetch primitive, no request-level proxy/certificate config, and no `unset`/`remove`/`clear` operations on variables or headers — only get/set and push. Keep this in mind when deciding whether an `insomnia.*` call has a real target: if it isn't in the table above, it doesn't exist in `voiden.*`, full stop.
+
+#### voiden.assert — every operator, and which Chai matcher(s) reach it
+
+| Operator group | Semantics | Chai matcher(s) that translate to it |
+|---|---|---|
+| `"=="` / `"eq"` / `"equal"` | Loose equality (`actual == expected`) | `.to.eql(y)` |
+| `"==="` | Strict equality (`actual === expected`) | `.to.equal(y)`, `.to.be.null` (against literal `null`), `.to.be.undefined` (against literal `undefined`) |
+| `"!="` / `"!=="` / `"neq"` / `"notequal"` | Not equal / strict not equal | `.to.not.be.null` → `"!=="` against `null`; `.to.not.be.undefined` → `"!=="` against `undefined` |
+| `">"` / `"greater"` / `"greaterthan"` | Numeric greater than | `.to.be.above(y)` / `.to.be.greaterThan(y)` |
+| `">="` / `"gte"` | Greater than or equal | `.to.be.at.least(y)` / `.to.be.gte(y)`; also the lower bound of `.to.be.within(min,max)` / `.to.be.closeTo(expected,delta)` |
+| `"<"` / `"less"` / `"lessthan"` | Numeric less than | `.to.be.below(y)` / `.to.be.lessThan(y)` |
+| `"<="` / `"lte"` | Less than or equal | `.to.be.at.most(y)` / `.to.be.lte(y)`; also the upper bound of `.to.be.within(min,max)` / `.to.be.closeTo(expected,delta)` |
+| `"contains"` / `"includes"` | `actual.includes(String(expected))` if `actual` is a string; `actual.includes(expected)` if `actual` is an array | `.to.include(y)` / `.to.contain(y)`; also `.to.be.oneOf([...])`, reversed — the options array is passed as `actual`, the checked value as `expected` |
+| `"matches"` / `"regex"` | `new RegExp(String(expected)).test(String(actual))` — `expected` must be the regex's **plain source text**, no `/.../ ` delimiters and no flags | `.to.match(/pattern/)` — **only** when the argument is a literal, flag-less regex |
+| `"truthy"` | `Boolean(actual)` | `.to.be.true` / `.to.be.ok`; also `.to.have.property(key)` (approximated) |
+| `"falsy"` | `!actual` | `.to.be.false`; also `.to.not.have.property(key)` (approximated) |
+
+Two matchers have no single operator and expand into **two** `voiden.assert` calls instead: `.to.be.within(min, max)` → `>=` min **and** `<=` max; `.to.be.closeTo(expected, delta)` → `>=` (expected − delta) **and** `<=` (expected + delta), with the arithmetic written into the generated code itself.
+
+#### Safe to translate: variables & field access
 
 | Insomnia | Voiden | Notes |
 |---|---|---|
@@ -131,15 +172,44 @@ Insomnia's scripting API is its own `insomnia.*` global (not Postman's `pm.*`, d
 | `insomnia.request.addHeader({key, value})` | `voiden.request.headers.push({key, value})` | |
 | `insomnia.request.method` | `voiden.request.method` | |
 | `console.log(...)` | `voiden.log(...)` | |
-| `insomnia.test(name, function(){ ... })` wrapper | *(dropped — assertions become flat top-level `voiden.assert` calls)* | |
+
+#### Safe to translate: assertions
+
+| Insomnia | Voiden | Notes |
+|---|---|---|
+| `insomnia.test(name, function(){ ... })` wrapper | *(dropped — assertions become flat top-level `voiden.assert` calls)* | The wrapper's `name` string isn't discarded, though — it's threaded through as the `message` argument on every `voiden.assert` call generated from statements inside that block. A bare assertion outside any `insomnia.test(...)` wrapper gets no message argument. |
 | `insomnia.expect(x).to.eql(y)` / `.equal(y)` | `voiden.assert(x, "==", y)` / `voiden.assert(x, "===", y)` | |
 | `insomnia.expect(x).to.be.above/below/at.least/at.most(y)` | `voiden.assert(x, ">"/"<"/">="/"<=", y)` | Also `.greaterThan`/`.lessThan`/`.gte`/`.lte` spellings. |
+| `insomnia.expect(x).to.be.within(min, max)` | `voiden.assert(x, ">=", min)` **and** `voiden.assert(x, "<=", max)` (two calls) | The negated form (`.to.not.within(...)`) does **not** translate — that's an OR of two conditions, which two independent `voiden.assert` calls can't express. |
+| `insomnia.expect(x).to.be.closeTo(expected, delta)` | `voiden.assert(x, ">=", expected-delta)` **and** `voiden.assert(x, "<=", expected+delta)` (two calls) | Same two-call shape as `.within`. |
 | `insomnia.expect(x).to.include/contain(y)` | `voiden.assert(x, "contains", y)` | |
 | `insomnia.expect(x).to.be.true/.ok` / `.to.be.false` | `voiden.assert(x, "truthy")` / `voiden.assert(x, "falsy")` | |
+| `insomnia.expect(x).to.be.null` / `.to.not.be.null` | `voiden.assert(x, "===", null)` / `voiden.assert(x, "!==", null)` | Strict — matches Chai's own strict `null` check exactly. |
+| `insomnia.expect(x).to.be.undefined` / `.to.not.be.undefined` | `voiden.assert(x, "===", undefined)` / `voiden.assert(x, "!==", undefined)` | |
+| `insomnia.expect(x).to.exist` / `.to.not.exist` | `voiden.assert(x, "!=", null)` / `voiden.assert(x, "==", null)` | Chai's `.exist` means "not null AND not undefined" — expressed exactly with **loose** `!=`/`==` against `null`. |
+| `insomnia.expect(x).to.be.a("string"\|"number"\|"boolean"\|"function"\|"undefined"\|"bigint"\|"symbol")` | `voiden.assert(typeof (x), "==", "typename")` | Only this exact allowlist of `typeof`-safe type names translates — `"array"`/`"object"`/`"null"`/`"date"` etc. do **not**. |
+| `insomnia.expect(x).to.have.lengthOf(n)` | `voiden.assert((x).length, "==", n)` | Exact for both strings and arrays. |
+| `insomnia.expect(x).to.be.oneOf([...])` | `voiden.assert([...], "contains", x)` | Sides swap — the options array becomes `actual`, the checked value becomes `expected`. |
+| `insomnia.expect(x).to.(not.)have.property(key)` | `voiden.assert((x)[key], "truthy")` / `voiden.assert((x)[key], "falsy")` | Approximated via truthiness of the bracket access, since there's no dedicated "has property" operator. Not exact — a property present but holding a falsy value (`0`, `""`, `false`) reads as "missing" — but right for the common case of checking a key exists on a JSON body. |
+| `insomnia.expect(x).to.match(/pattern/)` | `voiden.assert(x, "matches", "pattern")` | Only when the argument is a **literal, flag-less** regex — the delimiters and any flags get stripped when translating. |
 
-**Never translate, always leave commented:** `insomnia.expect(x).to.match(regex)` (voiden.assert's exact handling of a RegExp value for `"matches"` isn't confirmed), `.to.have.property/lengthOf/be.a(...)` (no `voiden.assert` equivalent), `insomnia.request.proxy.update(...)`/`.certificate.update(...)` (no Voiden equivalent — request-level proxy/cert config isn't exposed to scripts), any control flow, or anything else not in the table above. Also never translate a bare `insomnia.response.body` wrapped in `JSON.parse(...)` (a real pattern in Insomnia's own official example fixture) — Voiden's `voiden.response.body` is already parsed if JSON, so re-parsing would throw at runtime; that mismatch needs a human, not an automatic translation that would ship broken.
+**Never translate, always leave commented** — with the specific reason:
+
+| Pattern | Why it doesn't translate |
+|---|---|
+| `.to.match(/pattern/i)` or any flagged regex, or `.to.match(aVariable)` | `voiden.assert`'s `"matches"` operator can't carry regex flags through, and a non-literal argument's `String(...)` form might include `/.../ ` delimiters that would corrupt the pattern. |
+| `.to.not.be.within(...)` / `.to.not.match(...)` | Negating a range or regex check is an OR of two conditions — two independent `voiden.assert` calls can only express AND, not OR. |
+| `.to.be.a("array")` / `.to.be.an("object")` / `.to.be.a("date")` | `typeof` can't distinguish arrays, plain objects, dates, or `null` from each other or from a generic object. |
+| `.to.have.property("key", value)` (the two-argument form checking both existence *and* value) | Only the one-argument existence-check form translates. |
+| `.to.have.keys(...)` / `.to.have.all.keys(...)` / `.to.have.members([...])` / `.to.include.members([...])` | Set-equality/membership across multiple values at once — no `voiden.assert` operator expresses this. |
+| `.to.throw(...)`, `.to.be.instanceOf(...)`, `.to.respondTo(...)`, `.to.satisfy(fn)`, `.to.change/increase/decrease(...)`, `.to.be.empty` | No `voiden.assert` equivalent, or the semantics can't be reduced to a single flat assertion. |
+| `insomnia.request.proxy.update(...)` / `.certificate.update(...)` | No Voiden equivalent — request-level proxy/cert config isn't exposed to scripts. |
+| A bare `insomnia.response.body` wrapped in `JSON.parse(...)` (a real pattern in Insomnia's own official example fixture) | Voiden's `voiden.response.body` is already parsed if JSON, so re-parsing would throw at runtime — this needs a human to resolve the mismatch. |
+| Any control flow (`if`/`for`/`while`/`switch`), custom helper functions, or anything else not in a table above | Out of scope for a line-by-line mechanical translator — this isn't a JS parser. |
 
 A `insomnia.*` call nested *inside* an assertion's expression is fine — substitutions apply anywhere in an expression, not just as a whole statement. But the reverse check matters too: if a captured expression still contains an untranslated `insomnia.*` call after substitution, that line — and therefore the whole script — must fall back to commented, not ship with a leftover reference inside otherwise-live code. Also watch for a chained assertion split across lines (`insomnia.expect(x)\n  .to.eql(y)`, seen in Insomnia's own example fixture) — join it back into one logical statement before matching, since a per-line matcher can't see across the line break otherwise.
+
+A plain `require('uuid')`/`require('lodash')`-style call (Insomnia's own scripting docs cover this pattern directly) is **not** a reason to fall back — Voiden's JavaScript scripting engine runs each script in a real Node.js subprocess rooted at the active project directory, so `require(...)` resolves exactly as it would in any Node script, against that project's own `node_modules`. Leave it as-is when translating the rest of the script live; whether that specific package is actually installed is a normal runtime concern for the user, not a translation-safety one.
 
 ### Mapping Insomnia environments to Voiden environment variables
 

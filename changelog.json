@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.4.0",
+    "date": "2026-09-01",
+    "changes": {
+      "Added": [
+        "Import environments — v4's flat environment resources (base + nested sub-environments, walked recursively) and v5's environments/subEnvironments field are now written into the project's own environment variables via Voiden's electron.env.extendEnvs, the same import path postman-import and bruno-importer use, instead of being silently ignored",
+        "Translate preRequestScript/afterResponseScript (v4) and scripts.preRequest/afterResponse (v5) into live pre_script/post_script blocks instead of dropping them entirely — previously these fields were never read at all",
+        "Script translation now covers the full Chai matcher set: .to.match(regex) (literal, flag-less patterns), .to.have.property()/.to.not.have.property(), .to.be.within(min,max), .to.be.closeTo(expected,delta), .to.be.null/.undefined, .to.exist/.to.not.exist, .to.be.a(\"string\"|\"number\"|...) (typeof-safe types only), .to.have.lengthOf(n), and .to.be.oneOf([...]) — in addition to the existing eql/equal/above/below/at.least/at.most/include/contain/true/false matchers",
+        "A named insomnia.test(\"...\", fn) wrapper's description string is now carried through as the message argument on every voiden.assert call generated from statements inside it, instead of being discarded",
+        "require(...)/import calls inside a script are treated as safe rather than forcing the whole script to fall back — Voiden's JavaScript scripting engine runs each script in a real Node.js subprocess rooted at the project directory, so require() resolves exactly as it would in any Node script, the same as it does in Insomnia itself",
+        "src/skill.md — full block-generation mapping (headers/body/auth/params/environments/scripts) for generating .void files directly from raw Insomnia export JSON/YAML, including guidance on Insomnia's directory-based Git Sync export layout (a real, separate on-disk format from the single-file v4/v5 export this plugin's own Import button supports)"
+      ],
+      "Fixed": [
+        "v5 collection detection (both the import button's visibility check and the actual parser) only recognized a type: collection.insomnia.rest/5.0 marker — a real, equally common v5 export variant, type: spec.insomnia.rest/5.0 (a collection that also links an OpenAPI spec), was neither shown nor importable. Both checks now match any *.insomnia.rest/ marker"
+      ]
+    }
+  },
+  {
     "version": "1.1.0",
     "date": "2026-06-26",
     "changes": {
