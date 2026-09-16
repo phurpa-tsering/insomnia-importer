@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.4.1",
+    "date": "2026-09-16",
+    "changes": {
+      "Fixed": [
+        "Headers, path, query, and multipart tables with no value for a field could corrupt the whole file — missing values now show as \"—\" instead of a literal empty cell",
+        "Insomnia's {{ _.VAR }} variable syntax is now converted to {{VAR}} on import instead of being left unresolved"
+      ]
+    }
+  },
+  {
     "version": "1.4.0",
     "date": "2026-09-01",
     "changes": {

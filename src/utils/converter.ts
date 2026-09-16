@@ -45,6 +45,16 @@ function buildScriptBlock(type: 'pre_script' | 'post_script', script: string | u
   return { type, attrs: { uid: makeUid(), language: 'javascript', body: [...header, ...commented].join('\n') } };
 }
 
+// Insomnia's native template syntax is `{{ _.VAR }}` (a leading `_.`
+// namespace plus surrounding whitespace), not Voiden's plain `{{VAR}}` — every
+// header/query/path/multipart/body/auth/url value carried over from an
+// Insomnia export needs this conversion, or the reference silently never
+// resolves once imported.
+function normalizeTemplateVars<T extends string | undefined>(text: T): T {
+  if (!text) return text;
+  return text.replace(/\{\{\s*_\.\s*([^}]+?)\s*\}\}/g, '{{$1}}') as T;
+}
+
 export function sanitizeName(name: string): string {
   return name
     .trim()
@@ -67,9 +77,12 @@ function convertAuthToHeaders(auth: InsomniaRequest['authentication']): Array<{ 
     headers.push({ name: 'Authorization', value: `Basic ${encoded}` });
   } else if ((auth.type === 'bearer' || auth.type === 'oauth2') && auth.token) {
     const prefix = auth.prefix ?? 'Bearer';
-    headers.push({ name: 'Authorization', value: `${prefix} ${auth.token}` });
+    headers.push({ name: 'Authorization', value: normalizeTemplateVars(`${prefix} ${auth.token}`) });
   } else if (auth.type === 'apikey' && auth.key && (auth.addTo === 'header' || !auth.addTo)) {
-    headers.push({ name: auth.key, value: auth.value ?? '' });
+    // "—" fallback, never "" — the editor's ProseMirror engine rejects an
+    // empty text node outright, silently discarding the whole block it's
+    // in the next time the file is opened.
+    headers.push({ name: auth.key, value: normalizeTemplateVars(auth.value) || '—' });
   }
 
   return headers;
@@ -169,27 +182,33 @@ export const convertInsomniaRequestToVoidenSchema = async (data: InsomniaRequest
       type: 'request',
       content: [
         helpers.createMethodNode(data.method),
-        helpers.createUrlNode(convertColonPathParams(data.url)),
+        helpers.createUrlNode(convertColonPathParams(normalizeTemplateVars(data.url))),
       ],
     });
 
     // 2. Headers (auth headers merged with request headers)
     const authHeaders = convertAuthToHeaders(data.authentication);
     const activeHeaders = (data.headers ?? []).filter(h => !h.disabled);
+    // "—" fallback, never "" — a header/param can genuinely have no value
+    // set, and the editor's ProseMirror engine rejects an empty text node
+    // outright, silently discarding the whole block it's in.
     const allHeaders = [
-      ...authHeaders.map(h => [h.name, h.value] as [string, string]),
-      ...activeHeaders.map(h => [h.name, h.value] as [string, string]),
+      ...authHeaders.map(h => [h.name, h.value || '—'] as [string, string]),
+      ...activeHeaders.map(h => [h.name, normalizeTemplateVars(h.value) || '—'] as [string, string]),
     ];
     if (allHeaders.length > 0) {
       blocks.push(helpers.createHeadersTableNode(allHeaders));
     }
 
-    // 3. Path parameters — extracted from :paramName segments in the URL
+    // 3. Path parameters — extracted from :paramName segments in the URL.
+    // Insomnia carries no separate path-variable array with actual values,
+    // so there's genuinely nothing but the name to put here — "—" rather
+    // than "", same reasoning as above.
     const pathParams = extractPathParams(data.url);
     if (pathParams.length > 0) {
       blocks.push(
         helpers.createPathParamsTableNode(
-          pathParams.map(p => [p, ''] as [string, string])
+          pathParams.map(p => [p, '—'] as [string, string])
         )
       );
     }
@@ -199,7 +218,7 @@ export const convertInsomniaRequestToVoidenSchema = async (data: InsomniaRequest
     if (activeParams.length > 0) {
       blocks.push(
         helpers.createQueryTableNode(
-          activeParams.map(p => [p.name, p.value] as [string, string])
+          activeParams.map(p => [p.name, normalizeTemplateVars(p.value) || '—'] as [string, string])
         )
       );
     }
@@ -220,21 +239,22 @@ export const convertInsomniaRequestToVoidenSchema = async (data: InsomniaRequest
           if (active.length > 0) {
             blocks.push(
               helpers.createMultipartTableNode(
-                active.map(p => [p.name, p.value ?? ''] as [string, string])
+                active.map(p => [p.name, normalizeTemplateVars(p.value) || '—'] as [string, string])
               )
             );
           }
         } else if (body.text) {
+          const text = normalizeTemplateVars(body.text);
           if (bodyType === 'yaml') {
             console.warn(`Request "${data.name}" has a YAML body. Since Voiden doesn't have a native YAML block, it will be imported as a plain text block with the content type set to "application/yaml". You may want to change the block type to "YAML Body" manually after import for better editing experience.`);
             blocks.push({
               type: "yml_body",
-              attrs: { uid: makeUid(), importedFrom: "", contentType, body: String(body.text) },
+              attrs: { uid: makeUid(), importedFrom: "", contentType, body: String(text) },
             });
           } else if (bodyType === 'xml') {
-            blocks.push(helpers.createXMLBodyNode(body.text, contentType));
+            blocks.push(helpers.createXMLBodyNode(text, contentType));
           } else {
-            blocks.push(helpers.createJsonBodyNode(body.text, contentType));
+            blocks.push(helpers.createJsonBodyNode(text, contentType));
           }
         }
       }
@@ -418,7 +438,10 @@ function stringifyEnvValue(v: unknown): string {
 }
 
 function dataToVariables(data: Record<string, unknown> | undefined): { key: string; value: string }[] {
-  return Object.entries(data ?? {}).map(([key, value]) => ({ key, value: stringifyEnvValue(value) }));
+  // An environment variable's own value can itself reference another
+  // variable (e.g. base_url: "{{ _.host }}/api") — normalize that nested
+  // reference too, same as any header/body/url value.
+  return Object.entries(data ?? {}).map(([key, value]) => ({ key, value: normalizeTemplateVars(stringifyEnvValue(value)) }));
 }
 
 /**
