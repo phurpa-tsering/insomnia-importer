@@ -141,7 +141,7 @@ This is the complete API — not a subset — so you have full context for what 
 | `voiden.assert(actual, operator, expected, message?)` | — | — | Records one structured assertion — see the full operator table below |
 | `voiden.cancel()` | — | — | Cancels the pending request — pre_script only |
 
-There is no `voiden.request.cookies`, no outbound-fetch primitive, no request-level proxy/certificate config, and no `unset`/`remove`/`clear` operations on variables or headers — only get/set and push. Keep this in mind when deciding whether an `insomnia.*` call has a real target: if it isn't in the table above, it doesn't exist in `voiden.*`, full stop.
+There is no `voiden.request.cookies`, no outbound-fetch primitive, no request-level proxy/certificate config. Variables support get/set/unset/clear and request headers support push/remove. Keep this in mind when deciding whether an `insomnia.*` call has a real target: if it isn't in the table above, it doesn't exist in `voiden.*`, full stop.
 
 #### voiden.assert — every operator, and which Chai matcher(s) reach it
 
@@ -166,10 +166,13 @@ Two matchers have no single operator and expand into **two** `voiden.assert` cal
 | Insomnia | Voiden | Notes |
 |---|---|---|
 | `insomnia.environment`/`collectionVariables`/`variables`.`get`/`set` | `voiden.variables.get`/`set` | Collapses Insomnia's 3 variable scopes into Voiden's one runtime-variable store. |
+| `insomnia.environment`/`collectionVariables`.`unset(key)` | `voiden.variables.unset(key)` | Same scope collapse as get/set. `insomnia.variables` has no `unset` in Insomnia. |
+| `insomnia.environment`/`collectionVariables`.`clear()` | `voiden.variables.clear()` | Clears **all** runtime variables, because Voiden has one store. Environment files are not touched. |
 | `insomnia.response.json()` / `.text()` | `voiden.response.body` | |
 | `insomnia.response.code` | `voiden.response.status` | |
 | `insomnia.response.responseTime` | `voiden.response.time` | |
 | `insomnia.request.addHeader({key, value})` | `voiden.request.headers.push({key, value})` | |
+| `insomnia.request.removeHeader(name)` | `voiden.request.headers.remove(name)` | Removes every header with that name, case-insensitive. |
 | `insomnia.request.method` | `voiden.request.method` | |
 | `console.log(...)` | `voiden.log(...)` | |
 
