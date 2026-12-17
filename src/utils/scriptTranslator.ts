@@ -52,6 +52,7 @@ const MATCHER_ALTERNATION = escapeForAlternation(Object.keys(CHAI_MATCHER_MAP));
 // Voiden's single runtime-variable store — same simplification postman-
 // import's translator makes for pm.*'s equivalent scopes.
 const INSOMNIA_VAR_SCOPES = ['environment', 'collectionVariables', 'variables'];
+const INSOMNIA_REMOVABLE_SCOPES = ['environment', 'collectionVariables'];
 
 /**
  * Apply all the direct insomnia.* → voiden.* substitutions that are safe
@@ -66,12 +67,19 @@ function substituteKnownCalls(text: string): string {
     out = out.replace(new RegExp(`insomnia\\.${scope}\\.set\\(`, 'g'), 'voiden.variables.set(');
     out = out.replace(new RegExp(`insomnia\\.${scope}\\.get\\(`, 'g'), 'voiden.variables.get(');
   }
+  // Insomnia's Environment class (insomnia.environment / insomnia.collectionVariables)
+  // has unset() and clear(). insomnia.variables has neither, so it is not mapped.
+  for (const scope of INSOMNIA_REMOVABLE_SCOPES) {
+    out = out.replace(new RegExp(`insomnia\\.${scope}\\.unset\\(`, 'g'), 'voiden.variables.unset(');
+    out = out.replace(new RegExp(`insomnia\\.${scope}\\.clear\\(\\s*\\)`, 'g'), 'voiden.variables.clear()');
+  }
   out = out.replace(/insomnia\.response\.json\(\)/g, 'voiden.response.body');
   out = out.replace(/insomnia\.response\.text\(\)/g, 'voiden.response.body');
   out = out.replace(/insomnia\.response\.code\b/g, 'voiden.response.status');
   out = out.replace(/insomnia\.response\.responseTime\b/g, 'voiden.response.time');
   out = out.replace(/insomnia\.response\.headers\b/g, 'voiden.response.headers');
   out = out.replace(/insomnia\.request\.addHeader\(/g, 'voiden.request.headers.push(');
+  out = out.replace(/insomnia\.request\.removeHeader\(/g, 'voiden.request.headers.remove(');
   out = out.replace(/insomnia\.request\.method\b/g, 'voiden.request.method');
   out = out.replace(/console\.log\(/g, 'voiden.log(');
   return out;
