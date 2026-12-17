@@ -1,14 +1,14 @@
 {
   "id": "insomnia-importer",
   "name": "Insomnia Collection Importer",
-  "description": "Import Insomnia v4 (.json) and v5 (.yaml/.json) collection exports into Voiden \u2014 preserves folder structure, headers, query params, request bodies, and authentication.",
-  "version": "1.4.1",
-  "voidenVersion": ">=2.0.0",
+  "description": "Import Insomnia v4 (.json) and v5 (.yaml/.json) collection exports into Voiden — preserves folder structure, headers, query params, request bodies, and authentication.",
+  "version": "1.4.2",
+  "voidenVersion": ">=2.5.1",
   "author": "Phurpa Tsering",
   "icon": "logo.jpg",
   "type": "community",
   "priority": 30,
-  "readme": "Import Insomnia v4 (.json) and v5 (.yaml/.json) collection exports into Voiden \u2014 preserves folder structure, headers, query params, request bodies, and authentication.",
+  "readme": "Import Insomnia v4 (.json) and v5 (.yaml/.json) collection exports into Voiden — preserves folder structure, headers, query params, request bodies, and authentication.",
   "mainProcess": false,
   "permissions": [],
   "capabilities": {
